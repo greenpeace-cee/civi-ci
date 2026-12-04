@@ -66,18 +66,16 @@ jobs:
         name: "Install civilint from civicrm-buildkit"
         run: |
           git clone --quiet --depth 1 https://github.com/civicrm/civicrm-buildkit.git "$HOME/buildkit"
-          cd "$HOME/buildkit"
-          # `--no-plugins` skips buildkit's compile/download plugins, which
-          # would otherwise fetch every PHAR tool in buildkit. All civilint
-          # needs is phpcs/phpcbf and the CiviCRM fork of drupal/coder.
-          composer install --no-dev --no-plugins --no-interaction --no-progress --prefer-dist
-          # jshint is normally installed by civi-download-tools; replicate the
-          # relevant part so civilint can also check .js files.
-          npm install --no-save --no-package-lock --no-audit --no-fund jshint
-          ln -s ../node_modules/jshint/bin/jshint bin/jshint
+          # civilint is a self-contained project in tools/civilint (phpcs,
+          # drupal/coder, stylelint, jshint); it no longer needs the rest of
+          # buildkit.
+          cd "$HOME/buildkit/tools/civilint"
+          composer install --no-dev --no-interaction --no-progress --prefer-dist
+          # Locked versions only; none of the packages need install scripts.
+          npm ci --ignore-scripts --no-audit --no-fund
           # Keep phpcs' sniff deprecation notices out of the checkstyle XML.
           bin/phpcs --config-set quiet 1
-          echo "$HOME/buildkit/bin" >> "$GITHUB_PATH"
+          echo "$HOME/buildkit/tools/civilint/bin" >> "$GITHUB_PATH"
 
       - id: lint
         name: "Run civilint"

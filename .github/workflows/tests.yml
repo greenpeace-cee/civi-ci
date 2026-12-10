@@ -296,6 +296,9 @@ jobs:
         if: ${{ !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
         env:
           NAME: "civicrm-${{ matrix.civicrm }}-php${{ matrix.php }}-${{ matrix.database }}-${{ matrix.build-type }}-${{ matrix.os }}"
+          # Tells apart jobs of one caller workflow that use the same matrix
+          # (e.g. with and without optional dependencies).
+          JOB_INPUTS: ${{ toJSON(inputs) }}
         run: |
           shopt -s nullglob
           reports=("$JUNIT_DIR"/*.xml)
@@ -311,7 +314,8 @@ jobs:
           {
             echo "found=true"
             # Artifact names must not contain characters like ":" or "/".
-            echo "artifact=junit-$(printf '%s' "$NAME" | tr -c 'A-Za-z0-9._-' '-')"
+            inputs_hash=$(printf '%s' "$JOB_INPUTS" | sha1sum | cut -c1-8)
+            echo "artifact=junit-$(printf '%s' "$NAME" | tr -c 'A-Za-z0-9._-' '-')-$inputs_hash"
           } >> "$GITHUB_OUTPUT"
 
       - id: report

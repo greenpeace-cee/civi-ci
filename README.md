@@ -111,6 +111,11 @@ Both run with buildkit's `bin` on `$PATH` and these variables:
 whether the suite contains headless or end-to-end tests. Set it explicitly in
 `test-script` if a suite needs it before the first test boots.
 
+### Timeout
+
+A test job is cancelled after 30 minutes. Extensions with slow suites or many
+dependencies can raise the limit with `with: timeout-minutes: 60`.
+
 ## civilint
 
 Add `.github/workflows/civilint.yml` to the extension repository:
@@ -137,8 +142,41 @@ touches; any finding in those files fails the job. Findings are reported as
 inline annotations, and `phpcbf` fixes are posted as review suggestions via
 reviewdog, which is why the caller has to grant `pull-requests: write`.
 
+The workflow has two jobs. `civilint` lints with a read-only token and uploads
+the `phpcbf` patch as an artifact; `Suggest phpcbf fixes` downloads the patch
+and posts it. Only the second job gets `pull-requests: write`, and it runs
+nothing from the pull request. Pull requests from forks get a read-only token
+from GitHub, so their suggestions appear in the job log instead.
+
 `php -l` checks against the first PHP version of the test matrix (the
 `CIVI_CI_PHP` variable, or 8.1). Pass `with: php: "8.3"` to use another one.
+
+## Security
+
+Both workflows run code that this repository does not control: the calling
+repository (on pull requests: the contributor's branch, including the workflow
+file), civicrm-buildkit, CiviCRM, the dependencies and their Composer packages.
+They are safe to run on anybody's pull request because the jobs that run this
+code hold nothing worth stealing. Keep it that way:
+
+- **Callers use `pull_request` and `push`, never `pull_request_target` or
+  `workflow_run`.** Those run with the base repository's token and secrets;
+  combined with a pull request's code they hand the repository to its author.
+- **The token is read-only.** `tests.yml` sets `permissions: contents: read`
+  itself, so it does not depend on the organization default or on the caller.
+  The checkout does not keep the token in `.git/config`.
+- **No secrets.** Neither workflow declares any, so callers cannot pass them.
+  A secret given to the test job would be readable by all of the code above
+  and by everyone who can push a branch to the calling repository.
+- **Actions are pinned to commit SHAs**, with the version in a comment.
+  Dependabot (`.github/dependabot.yml`) proposes updates; the reviewdog
+  version in `civilint.yml` is updated by hand. Buildkit, CiviCRM and
+  dependencies without a tag are not pinned.
+- **GitHub-hosted runners only.** The test job uses `sudo`, makes the Apache
+  configuration world-writable and runs the database without a root password,
+  which is fine on a throw-away machine and nowhere else.
+- **Callers reference `@main`.** Whoever can push to `main` here changes CI
+  for every extension, including the private ones.
 
 ## Testing changes to civi-ci
 

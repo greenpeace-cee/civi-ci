@@ -23,6 +23,10 @@ name: "CiviCRM extension tests"
 # JUnit XML reports that test-script writes to $JUNIT_DIR are turned into
 # annotations on the failing tests and a summary on the workflow run page.
 #
+# The jobs run code from the calling repository, buildkit, CiviCRM and the
+# dependencies with a read-only token and without secrets; see "Security" in
+# README.md before changing triggers, permissions or adding secrets.
+#
 # See README.md for the full documentation.
 
 on:
@@ -78,6 +82,16 @@ on:
           annotations and in the job summary.
         type: string
         default: 'phpunit9 --log-junit "$JUNIT_DIR/phpunit.xml"'
+      timeout-minutes:
+        description: "Minutes after which a test job is cancelled"
+        type: number
+        default: 30
+
+# Read-only, whatever the caller or the organization default grants. Nothing
+# here writes to the repository: annotations and the job summary need no token
+# permission.
+permissions:
+  contents: read
 
 jobs:
   matrix:
@@ -85,6 +99,9 @@ jobs:
     # Skip CI for WIP commits.
     if: ${{ !startsWith(github.event.head_commit.message, 'WIP') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only combines strings; needs no access to the repository.
+    permissions: {}
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
@@ -123,10 +140,13 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
 
     services:
       database:
-        image: ${{ matrix.database }}
+        # A tag from the matrix (e.g. mariadb:11.4) by design: the matrix is
+        # about versions, and the database holds nothing but test data.
+        image: ${{ matrix.database }} # zizmor: ignore[unpinned-images]
         env:
           # Each image only reads its own variable, so both can be set.
           MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes"
@@ -142,7 +162,11 @@ jobs:
     steps:
       - id: checkout
         name: "Clone the extension repository"
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Keep the token out of .git/config: the checkout is copied into
+          # the web root and everything after this step is third-party code.
+          persist-credentials: false
 
       - id: install-deps
         name: "Install PHP ${{ matrix.php }}, Apache and Node"
@@ -201,11 +225,14 @@ jobs:
 
       - id: build
         name: "Build CiviCRM ${{ matrix.civicrm }} (${{ matrix.build-type }})"
+        env:
+          MATRIX_CIVICRM: ${{ matrix.civicrm }}
+          MATRIX_BUILD_TYPE: ${{ matrix.build-type }}
         run: |
           civibuild create "civi" \
-            --civi-ver "${{ matrix.civicrm }}" \
-            --title "CiviCRM (${{ matrix.civicrm }})" \
-            --type "${{ matrix.build-type }}" \
+            --civi-ver "$MATRIX_CIVICRM" \
+            --title "CiviCRM ($MATRIX_CIVICRM)" \
+            --type "$MATRIX_BUILD_TYPE" \
             --url "http://civi.test:8080"
           echo "BUILD_DIR=$HOME/buildkit/build/civi" >> "$GITHUB_ENV"
 
@@ -213,8 +240,9 @@ jobs:
         name: "Check the build is reachable over HTTP"
         env:
           PHP: ${{ matrix.php }}
+          MATRIX_BUILD_TYPE: ${{ matrix.build-type }}
         run: |
-          case "${{ matrix.build-type }}" in
+          case "$MATRIX_BUILD_TYPE" in
             standalone*) path="civicrm/login" ;;
             wp*) path="wp-login.php" ;;
             *) path="user/login" ;;
@@ -280,16 +308,22 @@ jobs:
 
       - id: install
         name: "Install the extension"
+        env:
+          INSTALL_SCRIPT: ${{ inputs.install-script }}
         run: |
           cp -R "$GITHUB_WORKSPACE" "$EXT_DIR/$EXTENSION"
           cd "$BUILD_DIR"
-          ${{ inputs.install-script }}
+          # The script is an input, so it is run as a script of its own
+          # instead of being pasted into this one.
+          bash -e -c "$INSTALL_SCRIPT"
 
       - id: test
         name: "Run tests"
+        env:
+          TEST_SCRIPT: ${{ inputs.test-script }}
         run: |
           cd "$EXT_DIR/$EXTENSION"
-          ${{ inputs.test-script }}
+          bash -e -c "$TEST_SCRIPT"
 
       - id: junit
         name: "Prepare test reports"
@@ -321,7 +355,7 @@ jobs:
       - id: report
         name: "Report test results"
         if: ${{ !cancelled() && steps.junit.outputs.found == 'true' }}
-        uses: mikepenz/action-junit-report@v6
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         with:
           report_paths: ${{ env.JUNIT_DIR }}/*.xml
           annotate_only: true
@@ -332,7 +366,7 @@ jobs:
       - id: upload-reports
         name: "Upload test reports"
         if: ${{ !cancelled() && steps.junit.outputs.found == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.junit.outputs.artifact }}
           path: ${{ env.JUNIT_DIR }}/*.xml

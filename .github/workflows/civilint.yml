@@ -3,7 +3,7 @@ name: "civilint"
 # Reusable workflow for CiviCRM extensions: runs CiviCRM's `civilint` (php -l,
 # phpcs with the CiviCRM coding standard, jshint) over the files a pull request
 # touches, like core's style check, and posts `phpcbf` fixes as suggested
-# changes. Other events skip the job.
+# changes. Other events skip both jobs.
 #
 # Minimal caller (.github/workflows/civilint.yml in the extension repo):
 #
@@ -15,6 +15,16 @@ name: "civilint"
 #   jobs:
 #     civilint:
 #       uses: greenpeace-cee/civi-ci/.github/workflows/civilint.yml@main
+#
+# Two jobs, so that the token that may write to the pull request never shares
+# a job with code the pull request controls:
+#   - `civilint` lints with a read-only token. It runs buildkit's tools over
+#     the pull request's files (a stylelint configuration in the repository
+#     is JavaScript) and uploads the phpcbf patch as an artifact.
+#   - `suggest` only downloads that patch and hands it to reviewdog.
+# Keep it that way, and keep the callers on `pull_request`: with
+# `pull_request_target` the first job would run code from forks with access
+# to the base repository. See "Security" in README.md.
 #
 # See README.md for the full documentation.
 
@@ -35,32 +45,29 @@ jobs:
   civilint:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
-      # Needed by reviewdog to post suggested changes as review comments.
-      pull-requests: write
+    outputs:
+      # Name of the artifact with the phpcbf patch; empty if there is none.
+      patch-artifact: ${{ steps.phpcbf.outputs.artifact }}
 
     steps:
       - id: checkout
         name: "Clone the extension repository"
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Include the base branch tip (HEAD^1) to diff against.
           fetch-depth: 2
+          persist-credentials: false
 
       - id: setup-php
         name: "Set up PHP"
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ inputs.php || fromJSON(vars.CIVI_CI_PHP || '["8.1"]')[0] }}
           coverage: none
           tools: composer, cs2pr
-
-      - id: setup-reviewdog
-        name: "Set up reviewdog"
-        uses: reviewdog/action-setup@v1
-        with:
-          reviewdog_version: latest
 
       - id: install-buildkit
         name: "Install civilint from civicrm-buildkit"
@@ -100,20 +107,90 @@ jobs:
 
           exit "$status"
 
-      - id: suggest-fixes
-        name: "Suggest phpcbf fixes"
+      - id: phpcbf
+        name: "Collect phpcbf fixes"
         # Run even when civilint failed (that is when the suggestions are
         # useful), but not when it was skipped because setup failed.
         if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
         env:
+          # Tells apart jobs of one caller workflow that call this workflow
+          # more than once (artifact names are unique per workflow run).
+          JOB_INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          civilint_dir="$HOME/buildkit/tools/civilint"
+          mkdir -p "$RUNNER_TEMP/phpcbf"
+          # `--report=diff` is the patch phpcbf would apply. File names come
+          # from the pull request, so they must reach phpcs as plain file
+          # arguments: one per line, not through a shell (the phpcs-civi
+          # wrapper uses `eval`), and with a "./" prefix so that a name
+          # starting with "-" is not read as an option (phpcs ignores "--").
+          grep '\.php$' "$RUNNER_TEMP/touched-files" \
+            | sed 's#^#./#' \
+            | xargs -r -d '\n' "$civilint_dir/bin/phpcs" --standard="$civilint_dir/phpcs/CiviCRM" \
+                -q --report=diff --basepath=. > "$RUNNER_TEMP/phpcbf.diff" || true
+          # phpcs labels the new side "PHP_CodeSniffer"; reviewdog takes the
+          # file name from that side, so copy the real path over.
+          awk '/^--- /{path=substr($0,5)} /^\+\+\+ PHP_CodeSniffer$/{print "+++ " path; next} {print}' \
+            "$RUNNER_TEMP/phpcbf.diff" > "$RUNNER_TEMP/phpcbf/phpcbf.diff"
+          if [ -s "$RUNNER_TEMP/phpcbf/phpcbf.diff" ]; then
+            echo "artifact=phpcbf-$(printf '%s' "$JOB_INPUTS" | sha1sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+          else
+            echo "phpcbf has nothing to fix."
+          fi
+
+      - id: upload-patch
+        name: "Upload phpcbf fixes"
+        if: ${{ !cancelled() && steps.phpcbf.outputs.artifact != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.phpcbf.outputs.artifact }}
+          path: ${{ runner.temp }}/phpcbf/phpcbf.diff
+          retention-days: 1
+
+  suggest:
+    name: "Suggest phpcbf fixes"
+    needs: civilint
+    # The lint job fails when it has findings, which is when there are fixes
+    # to suggest.
+    if: ${{ !cancelled() && needs.civilint.outputs.patch-artifact != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Needed by reviewdog to post suggested changes as review comments.
+      pull-requests: write
+
+    # No step below may run code or tools from the pull request or from the
+    # lint job: the patch is data for reviewdog, nothing else.
+    steps:
+      - id: checkout
+        name: "Clone the extension repository"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Deliberately kept: reviewdog falls back to `git fetch` when a
+          # pull request is too large for the diff API, and this job holds
+          # the token anyway.
+          persist-credentials: true
+
+      - id: setup-reviewdog
+        name: "Set up reviewdog"
+        uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
+        with:
+          reviewdog_version: v0.21.3
+
+      - id: download-patch
+        name: "Download phpcbf fixes"
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.civilint.outputs.patch-artifact }}
+          # Outside the workspace, so nothing in the artifact can land in the
+          # checkout.
+          path: ${{ runner.temp }}/phpcbf
+
+      - id: reviewdog
+        name: "Post suggestions"
+        env:
           REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # `--report=diff` is the patch phpcbf would apply. phpcs labels the
-          # new side "PHP_CodeSniffer"; reviewdog takes the file name from
-          # that side, so copy the real path over.
-          grep '\.php$' "$RUNNER_TEMP/touched-files" \
-            | xargs -r phpcs-civi -q --report=diff --basepath=. > "$RUNNER_TEMP/phpcbf.diff" || true
-          awk '/^--- /{path=substr($0,5)} /^\+\+\+ PHP_CodeSniffer$/{print "+++ " path; next} {print}' \
-            "$RUNNER_TEMP/phpcbf.diff" \
-            | reviewdog -f=diff -f.diff.strip=0 -name=phpcbf -level=warning \
-                -reporter=github-pr-review -filter-mode=added
+          reviewdog -f=diff -f.diff.strip=0 -name=phpcbf -level=warning \
+            -reporter=github-pr-review -filter-mode=added < "$RUNNER_TEMP/phpcbf/phpcbf.diff"

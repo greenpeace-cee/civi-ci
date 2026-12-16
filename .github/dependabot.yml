@@ -1,0 +1,17 @@
+version: 2
+
+updates:
+  # The actions the reusable workflows use are pinned to commit SHAs; this
+  # keeps the pins (and the version comments next to them) current.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Leave new releases alone for a week: hijacked releases of actions were
+    # usually noticed and withdrawn within days.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns:
+          - "*"

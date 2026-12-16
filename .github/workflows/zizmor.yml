@@ -1,0 +1,41 @@
+name: "zizmor"
+
+# Static analysis of this repository's own workflows with zizmor
+# (https://docs.zizmor.sh): unpinned actions, excessive token permissions,
+# expressions expanded into shell scripts, and similar. Every extension runs
+# these workflows, so findings fail the job; fix them, or ignore them on the
+# line with a `# zizmor: ignore[<audit>]` comment and the reason above it.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - id: checkout
+        name: "Clone the repository"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - id: zizmor
+        name: "Run zizmor"
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # Report in the job log and fail on findings, instead of uploading
+          # them to code scanning (which would need `security-events: write`).
+          advanced-security: false

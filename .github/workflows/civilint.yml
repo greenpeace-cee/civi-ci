@@ -165,10 +165,12 @@ jobs:
     steps:
       - id: checkout
         name: "Clone the extension repository"
-        # Credentials stay persisted here: reviewdog falls back to `git fetch`
-        # when a pull request is too large for the diff API, and this job
-        # holds the token anyway.
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Deliberately kept: reviewdog falls back to `git fetch` when a
+          # pull request is too large for the diff API, and this job holds
+          # the token anyway.
+          persist-credentials: true
 
       - id: setup-reviewdog
         name: "Set up reviewdog"

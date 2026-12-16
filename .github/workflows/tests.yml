@@ -144,7 +144,9 @@ jobs:
 
     services:
       database:
-        image: ${{ matrix.database }}
+        # A tag from the matrix (e.g. mariadb:11.4) by design: the matrix is
+        # about versions, and the database holds nothing but test data.
+        image: ${{ matrix.database }} # zizmor: ignore[unpinned-images]
         env:
           # Each image only reads its own variable, so both can be set.
           MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes"
@@ -223,11 +225,14 @@ jobs:
 
       - id: build
         name: "Build CiviCRM ${{ matrix.civicrm }} (${{ matrix.build-type }})"
+        env:
+          MATRIX_CIVICRM: ${{ matrix.civicrm }}
+          MATRIX_BUILD_TYPE: ${{ matrix.build-type }}
         run: |
           civibuild create "civi" \
-            --civi-ver "${{ matrix.civicrm }}" \
-            --title "CiviCRM (${{ matrix.civicrm }})" \
-            --type "${{ matrix.build-type }}" \
+            --civi-ver "$MATRIX_CIVICRM" \
+            --title "CiviCRM ($MATRIX_CIVICRM)" \
+            --type "$MATRIX_BUILD_TYPE" \
             --url "http://civi.test:8080"
           echo "BUILD_DIR=$HOME/buildkit/build/civi" >> "$GITHUB_ENV"
 
@@ -235,8 +240,9 @@ jobs:
         name: "Check the build is reachable over HTTP"
         env:
           PHP: ${{ matrix.php }}
+          MATRIX_BUILD_TYPE: ${{ matrix.build-type }}
         run: |
-          case "${{ matrix.build-type }}" in
+          case "$MATRIX_BUILD_TYPE" in
             standalone*) path="civicrm/login" ;;
             wp*) path="wp-login.php" ;;
             *) path="user/login" ;;
@@ -302,16 +308,22 @@ jobs:
 
       - id: install
         name: "Install the extension"
+        env:
+          INSTALL_SCRIPT: ${{ inputs.install-script }}
         run: |
           cp -R "$GITHUB_WORKSPACE" "$EXT_DIR/$EXTENSION"
           cd "$BUILD_DIR"
-          ${{ inputs.install-script }}
+          # The script is an input, so it is run as a script of its own
+          # instead of being pasted into this one.
+          bash -e -c "$INSTALL_SCRIPT"
 
       - id: test
         name: "Run tests"
+        env:
+          TEST_SCRIPT: ${{ inputs.test-script }}
         run: |
           cd "$EXT_DIR/$EXTENSION"
-          ${{ inputs.test-script }}
+          bash -e -c "$TEST_SCRIPT"
 
       - id: junit
         name: "Prepare test reports"

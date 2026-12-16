@@ -185,3 +185,9 @@ Point the calling workflow at a branch of this repository:
 ```yaml
     uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@my-branch
 ```
+
+Pushes to `main` and pull requests are checked with
+[zizmor](https://docs.zizmor.sh) ([`zizmor.yml`](.github/workflows/zizmor.yml)),
+which flags unpinned actions, token permissions that are wider than needed and
+expressions expanded into shell scripts. It only reads the workflow files; it
+does not run them.

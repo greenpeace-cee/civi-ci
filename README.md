@@ -49,7 +49,7 @@ The matrix dimensions are JSON arrays. Each one is resolved in this order:
 | `php`        | `CIVI_CI_PHP`        | `["8.1"]`                    | Used for CLI (civibuild, cv, phpunit) and Apache        |
 | `database`   | `CIVI_CI_DATABASE`   | `["mariadb:11.4"]`           | Docker image: `mariadb:<version>` or `mysql:<version>`  |
 | `build-type` | `CIVI_CI_BUILD_TYPE` | `["standalone-clean"]`       | civibuild type, e.g. `drupal-clean`, `wp-demo`          |
-| `os`         | `CIVI_CI_OS`         | `["ubuntu-22.04"]`           | Runner image                                            |
+| `os`         | `CIVI_CI_OS`         | `["ubuntu-24.04"]`           | Runner image                                            |
 | `excludes`   | `CIVI_CI_EXCLUDES`   | `[]`                         | Combinations to skip, like `strategy.matrix.exclude`    |
 
 ```yaml
@@ -185,11 +185,3 @@ Point the calling workflow at a branch of this repository:
 ```yaml
     uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@my-branch
 ```
-
-## Composite action (deprecated)
-
-[`action.yml`](action.yml) is the previous generation: a composite action that
-only builds CiviCRM and leaves matrix, database service, extension installation
-and tests to each repository. It is kept so that existing workflows using
-`greenpeace-cee/civi-ci@main` keep working, but receives no further changes
-and will be removed once all extensions use the reusable workflow.

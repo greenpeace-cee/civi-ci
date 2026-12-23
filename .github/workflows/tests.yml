@@ -82,6 +82,14 @@ on:
           annotations and in the job summary.
         type: string
         default: 'phpunit9 --log-junit "$JUNIT_DIR/phpunit.xml"'
+      redis:
+        description: >-
+          Redis Docker image, e.g. `redis:7`. Starts a Redis server and installs
+          PHP's redis extension; $REDIS_SERVER has its host and port in
+          install-script and test-script. CiviCRM itself doesn't use it.
+          Default: no Redis.
+        type: string
+        default: ''
       timeout-minutes:
         description: "Minutes after which a test job is cancelled"
         type: number
@@ -158,6 +166,16 @@ jobs:
           --health-interval="10s"
           --health-timeout="5s"
           --health-retries="3"
+      redis:
+        # A tag like the database's, or empty: then the service is not started.
+        image: ${{ inputs.redis }} # zizmor: ignore[unpinned-images]
+        ports:
+          - "6379:6379"
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval="5s"
+          --health-timeout="5s"
+          --health-retries="5"
 
     steps:
       - id: checkout
@@ -202,6 +220,19 @@ jobs:
           bash ./install.sh
           . ./.nvm/nvm.sh
           nvm install 22
+
+      - id: install-redis
+        name: "Install PHP's redis extension"
+        if: ${{ inputs.redis != '' }}
+        env:
+          PHP: ${{ matrix.php }}
+          REDIS_SERVER: "127.0.0.1:6379"
+        run: |
+          sudo apt-get install -y "php$PHP-redis"
+          sudo systemctl restart apache2
+          # shellcheck disable=SC2016
+          php -r '[$host, $port] = explode(":", $argv[1]); $redis = new Redis(); $redis->connect($host, (int) $port); echo "Redis ", $redis->info("server")["redis_version"], "\n";' "$REDIS_SERVER"
+          echo "REDIS_SERVER=$REDIS_SERVER" >> "$GITHUB_ENV"
 
       - id: install-buildkit
         name: "Install CiviCRM buildkit"

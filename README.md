@@ -111,6 +111,20 @@ Both run with buildkit's `bin` on `$PATH` and these variables:
 whether the suite contains headless or end-to-end tests. Set it explicitly in
 `test-script` if a suite needs it before the first test boots.
 
+### Redis
+
+Extensions that talk to Redis can ask for a server with the `redis` input, a
+Docker image. PHP's `redis` extension is installed too, and `$REDIS_SERVER`
+(`host:port`) is set for `install-script` and `test-script`. Without the input,
+there is no Redis. CiviCRM itself is not configured to use it for its caches.
+
+```yaml
+    with:
+      redis: "redis:7"
+      test-script: |
+        MY_TEST_REDIS="$REDIS_SERVER" phpunit9 --log-junit "$JUNIT_DIR/phpunit.xml"
+```
+
 ### Timeout
 
 A test job is cancelled after 30 minutes. Extensions with slow suites or many
